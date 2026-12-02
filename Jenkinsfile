@@ -133,28 +133,36 @@ pipeline {
         }
 
         stage('Build Image') {
-            steps {
-                script {
-                    env.IMAGE_TAG = "student-app:${env.BUILD_NUMBER}-${env.SHORT_SHA}"
-                    echo "Docker image: ${env.IMAGE_TAG}"
-                }
+    steps {
+        script {
+            def shortSha = sh(
+                returnStdout: true,
+                script: 'git rev-parse --short=7 HEAD'
+            ).trim()
 
-                sh 'docker build -t "$IMAGE_TAG" .'
-            }
+            def imageTag = "student-app:${env.BUILD_NUMBER}-${shortSha}"
+
+            env.IMAGE_TAG = imageTag
+
+            echo "Docker image: ${imageTag}"
+
+            sh "docker build -t '${imageTag}' ."
         }
+    }
+}
 
         stage('Deploy') {
-            when {
-                expression { return params.DEPLOY }
-            }
-            steps {
-                sh '''
-                    ansible-playbook ansible/deploy.yml \
-                        -e "app_port=${APP_PORT}" \
-                        -e "image_name=${IMAGE_TAG}"
-                '''
-            }
-        }
+    when {
+        expression { return params.DEPLOY }
+    }
+    steps {
+        sh """
+            ansible-playbook ansible/deploy.yml \
+                -e "app_port=${APP_PORT}" \
+                -e "image_name=${env.IMAGE_TAG}"
+        """
+    }
+}
 
         stage('Verify') {
             when {
