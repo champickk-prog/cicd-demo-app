@@ -45,17 +45,22 @@ pipeline {
                     url: "${params.REPO_URL}"
 
                 script {
-                    env.GIT_SHA = sh(
-                        returnStdout: true,
-                        script: 'git rev-parse HEAD'
-                    ).trim()
+		    def commitSha = sh(
+		        returnStdout: true,
+		        script: 'git rev-parse HEAD'
+		    ).trim()
 
-                    env.SHORT_SHA = env.GIT_SHA.take(7)
+		    if (!commitSha) {
+		        error('Unable to get Git commit SHA')
+		    }
 
-                    echo "Branch: ${params.GIT_BRANCH}"
-                    echo "Commit SHA: ${env.GIT_SHA}"
-                    echo "Build number: ${env.BUILD_NUMBER}"
-                }
+		    env.GIT_SHA = commitSha
+		    env.SHORT_SHA = commitSha.substring(0, 7)
+
+		    echo "Branch: ${params.GIT_BRANCH}"
+		    echo "Commit SHA: ${commitSha}"
+		    echo "Build number: ${env.BUILD_NUMBER}"
+		}
             }
         }
 
