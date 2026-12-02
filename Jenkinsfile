@@ -5,7 +5,7 @@ pipeline {
     parameters {
         string(
             name: 'REPO_URL',
-            defaultValue: '',
+            defaultValue: 'https://github.com/champickk-prog/cicd-demo-app.git',
             description: 'HTTPS URL of your GitHub Fork'
         )
         string(
