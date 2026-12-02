@@ -156,11 +156,16 @@ pipeline {
         expression { return params.DEPLOY }
     }
     steps {
-        sh """
+        sh '''
+            SHORT_SHA=$(git rev-parse --short=7 HEAD)
+            IMAGE_TAG="student-app:${BUILD_NUMBER}-${SHORT_SHA}"
+
+            echo "Deploying Docker image: ${IMAGE_TAG}"
+
             ansible-playbook ansible/deploy.yml \
                 -e "app_port=${APP_PORT}" \
-                -e "image_name=${env.IMAGE_TAG}"
-        """
+                -e "image_name=${IMAGE_TAG}"
+        '''
     }
 }
 
