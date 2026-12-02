@@ -1,66 +1,197 @@
+
 pipeline {
     agent any
 
     parameters {
-        string(name: 'REPO_URL', defaultValue: 'https://github.com/ТВОЙ_НИК/cicd-demo-app.git', description: 'HTTPS URL of the repository')
-        string(name: 'GIT_BRANCH', defaultValue: 'master', description: 'Branch to build')
-        booleanParam(name: 'RUN_TESTS', defaultValue: true, description: 'Run unit tests')
+        string(
+            name: 'REPO_URL',
+            defaultValue: '',
+            description: 'HTTPS URL of your GitHub Fork'
+        )
+        string(
+            name: 'GIT_BRANCH',
+            defaultValue: 'master',
+            description: 'Git branch to build'
+        )
+        booleanParam(
+            name: 'RUN_TESTS',
+            defaultValue: true,
+            description: 'Run unit tests'
+        )
+        booleanParam(
+            name: 'DEPLOY',
+            defaultValue: false,
+            description: 'Deploy application using Ansible'
+        )
+        string(
+            name: 'APP_PORT',
+            defaultValue: '18080',
+            description: 'External application port'
+        )
+    }
+
+    environment {
+        GIT_SHA = ''
+        SHORT_SHA = ''
+        IMAGE_TAG = ''
     }
 
     stages {
         stage('Checkout') {
             steps {
                 deleteDir()
-                git url: params.REPO_URL, branch: params.GIT_BRANCH
+
+                git branch: "${params.GIT_BRANCH}",
+                    url: "${params.REPO_URL}"
+
                 script {
-                    env.GIT_SHA = sh(returnStdout: true, script: 'git rev-parse HEAD').trim()
+                    env.GIT_SHA = sh(
+                        returnStdout: true,
+                        script: 'git rev-parse HEAD'
+                    ).trim()
+
+                    env.SHORT_SHA = env.GIT_SHA.take(7)
+
+                    echo "Branch: ${params.GIT_BRANCH}"
+                    echo "Commit SHA: ${env.GIT_SHA}"
+                    echo "Build number: ${env.BUILD_NUMBER}"
                 }
-                echo "Branch: ${params.GIT_BRANCH}"
-                echo "Commit SHA: ${env.GIT_SHA}"
             }
         }
 
         stage('Validate') {
             steps {
+                script {
+                    if (!params.REPO_URL?.trim()) {
+                        error('REPO_URL must not be empty')
+                    }
+
+                    if (!params.GIT_BRANCH?.trim()) {
+                        error('GIT_BRANCH must not be empty')
+                    }
+
+                    if (!(params.APP_PORT ==~ /[0-9]+/)) {
+                        error('APP_PORT must be an integer')
+                    }
+
+                    int port = params.APP_PORT.toInteger()
+
+                    if (port < 1024 || port > 65535) {
+                        error('APP_PORT must be between 1024 and 65535')
+                    }
+
+                    if (params.DEPLOY && !params.RUN_TESTS) {
+                        error('DEPLOY cannot be true when RUN_TESTS is false')
+                    }
+                }
+
                 sh '''
-                    for f in README.md requirements.txt; do
-                        [ -f "$f" ] || { echo "ERROR: file $f not found"; exit 1; }
+                    for f in README.md requirements.txt Dockerfile .dockerignore Jenkinsfile ansible/deploy.yml src/calculator.py src/http_app.py; do
+                        [ -f "$f" ] || {
+                            echo "ERROR: file $f not found"
+                            exit 1
+                        }
                     done
-                    for d in src tests; do
-                        [ -d "$d" ] || { echo "ERROR: directory $d not found"; exit 1; }
+
+                    for d in src tests ansible; do
+                        [ -d "$d" ] || {
+                            echo "ERROR: directory $d not found"
+                            exit 1
+                        }
                     done
+
                     echo "Project structure is OK"
                 '''
             }
         }
 
-        stage('Test') {
-            when { expression { return params.RUN_TESTS } }
-            steps {
-                sh 'python3 -m unittest discover -s tests -v'
-            }
-        }
-
-        stage('Build') {
+        stage('Lint') {
             steps {
                 sh '''
-                    echo "Build number: ${BUILD_NUMBER}" > build-info.txt
-                    echo "Commit SHA: ${GIT_SHA}" >> build-info.txt
-                    tar -czf app.tar.gz src tests README.md requirements.txt build-info.txt
+                    python3 -m venv .venv
+                    .venv/bin/python -m pip install -r requirements.txt
+                    .venv/bin/flake8 src tests
                 '''
             }
         }
 
-        stage('Archive') {
+        stage('Test') {
+            when {
+                expression { return params.RUN_TESTS }
+            }
             steps {
-                archiveArtifacts artifacts: 'app.tar.gz', fingerprint: true
+                sh '''
+                    .venv/bin/coverage run -m unittest discover -s tests -v
+                    .venv/bin/coverage xml -o coverage.xml
+                '''
+            }
+        }
+
+        stage('Build Image') {
+            steps {
+                script {
+                    env.IMAGE_TAG = "student-app:${env.BUILD_NUMBER}-${env.SHORT_SHA}"
+                    echo "Docker image: ${env.IMAGE_TAG}"
+                }
+
+                sh 'docker build -t "$IMAGE_TAG" .'
+            }
+        }
+
+        stage('Deploy') {
+            when {
+                expression { return params.DEPLOY }
+            }
+            steps {
+                sh '''
+                    ansible-playbook ansible/deploy.yml \
+                        -e "app_port=${APP_PORT}" \
+                        -e "image_name=${IMAGE_TAG}"
+                '''
+            }
+        }
+
+        stage('Verify') {
+            when {
+                expression { return params.DEPLOY }
+            }
+            steps {
+                sh '''
+                    curl --fail --silent --show-error \
+                        "http://127.0.0.1:${APP_PORT}/health"
+                '''
             }
         }
     }
 
     post {
-        success { echo 'Build finished SUCCESSFULLY' }
-        failure { echo 'Build FAILED' }
+        success {
+            echo 'Pipeline finished SUCCESSFULLY'
+        }
+
+        failure {
+            echo 'Pipeline FAILED'
+        }
+
+        always {
+            script {
+                writeFile(
+                    file: 'build-info.txt',
+                    text: """Build number: ${env.BUILD_NUMBER}
+Branch: ${params.GIT_BRANCH}
+Commit SHA: ${env.GIT_SHA}
+Docker image: ${env.IMAGE_TAG}
+Build result: ${currentBuild.currentResult}
+"""
+                )
+            }
+
+            archiveArtifacts(
+                artifacts: 'build-info.txt,coverage.xml',
+                allowEmptyArchive: true,
+                fingerprint: true
+            )
+        }
     }
 }
-EOF
+

@@ -1,0 +1,38 @@
+
+---
+- name: Deploy student application
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  vars:
+    image_name: "student-app:local"
+    app_port: "18080"
+    container_name: "student-app"
+
+  tasks:
+    - name: Start application container
+      community.docker.docker_container:
+        name: "{{ container_name }}"
+        image: "{{ image_name }}"
+        state: started
+        restart_policy: unless-stopped
+        published_ports:
+          - "127.0.0.1:{{ app_port }}:8080"
+
+    - name: Wait for application to become available
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ app_port }}/health"
+        method: GET
+        status_code: 200
+        return_content: true
+      register: health_check
+      retries: 10
+      delay: 3
+      until:
+        - health_check.status == 200
+        - health_check.json.status == "ok"
+
+    - name: Display deployment result
+      ansible.builtin.debug:
+        msg: "Application successfully deployed on port {{ app_port }}"

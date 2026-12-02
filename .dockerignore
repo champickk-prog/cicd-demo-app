@@ -1,0 +1,12 @@
+
+.git
+.github
+.venv
+__pycache__
+*.pyc
+.coverage
+coverage.xml
+htmlcov
+.pytest_cache
+build-info.txt
+*.tar.gz
